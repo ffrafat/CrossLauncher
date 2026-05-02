@@ -131,6 +131,21 @@ void setup() {
   LOG_INF("MAIN", "CrossLauncher v%s starting", CROSSLAUNCHER_VERSION);
   LOG_INF("MAIN", "Hardware: %s", gpio.deviceIsX3() ? "X3" : "X4");
 
+  // Re-assert CrossLauncher (app0) as the permanent boot target every time we run.
+  // This is the escape hatch: USB-flashing CrossLauncher once is enough to reclaim
+  // the launcher even if a previous session switched OTA boot to app1 (installed FW).
+  {
+    const esp_partition_t* self = esp_ota_get_running_partition();
+    if (self) {
+      esp_err_t e = esp_ota_set_boot_partition(self);
+      if (e == ESP_OK) {
+        LOG_INF("MAIN", "Boot partition locked to CrossLauncher (app0)");
+      } else {
+        LOG_ERR("MAIN", "Could not lock boot partition: %s", esp_err_to_name(e));
+      }
+    }
+  }
+
   // Handle wakeup reasons
   const auto wakeupReason = gpio.getWakeupReason();
   switch (wakeupReason) {

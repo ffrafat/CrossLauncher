@@ -3,12 +3,14 @@
 #include <Logging.h>
 #include "fontIds.h"
 #include <esp_ota_ops.h>
+#include <esp_partition.h>
 #include <HalDisplay.h>
 
 extern ActivityManager activityManager;
 extern bool sdCardMounted;
 extern GfxRenderer renderer;
 extern MappedInputManager mappedInput;
+extern HalGPIO gpio;
 
 void MenuActivity::onEnter() {
   Activity::onEnter();
@@ -71,21 +73,91 @@ void MenuActivity::onEnter() {
     "Boot Installed FW",
     "Reboot into flashed firmware",
     [this]() {
-      LOG_INF("MENU", "Booting installed firmware");
-      const esp_partition_t* partition = esp_ota_get_next_update_partition(NULL);
-      if (partition) {
+      LOG_INF("MENU", "Boot Installed FW selected");
+
+      // Check that there is actually a firmware flashed in the OTA partition.
+      // esp_ota_get_next_update_partition() returns the partition that WOULD be
+      // written next; to check the *already-flashed* one we look at otadata.
+      const esp_partition_t* app1 = esp_partition_find_first(
+          ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_1, NULL);
+
+      if (!app1) {
+        // No app1 partition in the table at all.
         renderer.clearScreen();
         renderer.fillRect(0, 0, renderer.getScreenWidth(), 55, true);
-        renderer.drawText(UI_12_FONT_ID, 20, 12, "Boot Installed Firmware", false, EpdFontFamily::BOLD);
-        renderer.drawText(UI_12_FONT_ID, 30, renderer.getScreenHeight() / 2 - 10,
-                         "Booting...", true, EpdFontFamily::BOLD);
+        renderer.drawText(UI_12_FONT_ID, 16, 12, "No Firmware Found", false, EpdFontFamily::BOLD);
+        renderer.drawText(UI_10_FONT_ID, 20, 80, "Flash a firmware first using", true);
+        renderer.drawText(UI_10_FONT_ID, 20, 106, "SD Card Installer.", true);
+        renderer.drawText(UI_10_FONT_ID, 20, 160, "BACK / CONFIRM -> Return", true);
         renderer.displayBuffer(HalDisplay::FULL_REFRESH);
-        delay(1500);
-        esp_ota_set_boot_partition(partition);
-        esp_restart();
-      } else {
-        LOG_ERR("MENU", "No installed firmware partition found");
+        // Wait for any button press then return
+        while (!mappedInput.wasPressed(MappedInputManager::Button::Back) &&
+               !mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
+          gpio.update();
+          delay(20);
+        }
+        requestUpdate();
+        return;
       }
+
+      // Show a full-screen warning explaining how to return to CrossLauncher.
+      const auto sw = renderer.getScreenWidth();
+      const auto sh = renderer.getScreenHeight();
+      renderer.clearScreen();
+      renderer.fillRect(0, 0, sw, 55, true);
+      renderer.drawText(UI_12_FONT_ID, 16, 12, "Boot Installed Firmware", false, EpdFontFamily::BOLD);
+
+      renderer.drawText(UI_12_FONT_ID, 20, 72, "Warning:", true, EpdFontFamily::BOLD);
+      renderer.drawText(UI_10_FONT_ID, 20, 100, "Device will boot installed FW.", true);
+      renderer.drawText(UI_10_FONT_ID, 20, 122, "Sleep/wake stays in that FW.", true);
+
+      renderer.drawLine(12, 148, sw - 12, 148);
+
+      renderer.drawText(UI_10_FONT_ID, 20, 158, "To return to CrossLauncher:", true, EpdFontFamily::BOLD);
+      renderer.drawText(UI_10_FONT_ID, 20, 178, "Connect USB and run:", true);
+      renderer.drawText(UI_10_FONT_ID, 20, 198, "pio run --target upload", true, EpdFontFamily::BOLD);
+      renderer.drawText(UI_10_FONT_ID, 20, 218, "(re-flashes CrossLauncher)", true);
+
+      renderer.drawLine(12, 244, sw - 12, 244);
+
+      renderer.fillRect(0, sh - 32, sw, 32, true);
+      renderer.drawText(UI_10_FONT_ID, 12, sh - 22, "BACK: Cancel", false);
+      renderer.drawText(UI_10_FONT_ID, sw / 2 - 10, sh - 22, "CONFIRM: Boot", false);
+
+      renderer.displayBuffer(HalDisplay::FULL_REFRESH);
+
+      // Wait for explicit confirmation or cancellation.
+      bool confirmed = false;
+      gpio.update();
+      while (true) {
+        gpio.update();
+        if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
+          confirmed = true;
+          break;
+        }
+        if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+          break;
+        }
+        delay(20);
+      }
+
+      if (!confirmed) {
+        LOG_INF("MENU", "Boot cancelled by user");
+        requestUpdate();
+        return;
+      }
+
+      // Switch boot partition to app1 and reboot.
+      LOG_INF("MENU", "Switching boot partition to app1 and rebooting");
+      renderer.clearScreen();
+      renderer.fillRect(0, 0, sw, 55, true);
+      renderer.drawText(UI_12_FONT_ID, 16, 12, "Booting...", false, EpdFontFamily::BOLD);
+      renderer.drawText(UI_10_FONT_ID, 20, sh / 2, "Switching to installed firmware", true);
+      renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+      delay(800);
+
+      esp_ota_set_boot_partition(app1);
+      esp_restart();
     },
     true
   });
