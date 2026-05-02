@@ -1,0 +1,29 @@
+# PlatformIO build files
+.pio/
+.cache/
+
+# Compiled files
+*.bin
+*.elf
+*.map
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Build artifacts
+build/
+dist/
+
+# Local configuration (may contain secrets)
+platformio.local.ini
+
+# SD card files
+.crosspoint/
